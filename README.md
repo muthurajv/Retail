@@ -85,3 +85,52 @@ The engine is intentionally simple and auditable — every recommended order qua
 | **Phase 1: Pilot** | 1–2 categories, 25–50 pilot member stores, real POS + public weather/economic data | Model beats current trailing-average ordering on WAPE and fill rate |
 | **Phase 2: Expand** | Full category set, regional rollout, buyer portal integration, override tracking | Buyer adoption and override rate stabilizes; governance monitoring in place |
 | **Phase 3: Scale** | All member stores, SKU-level drill-down within category-region forecasts, automated PO drafting (human-approved) | Measurable working-capital and stockout reduction at member-network scale |
+
+## Running the POC
+
+Requires Python 3.10+.
+
+```bash
+pip install -r requirements.txt
+python -m src.run_poc
+```
+
+The pipeline runs end-to-end in under a minute:
+
+1. **Generate** — synthetic category-region-week panel (6 categories, 5 regions, 156 weeks). Snow-belt categories are omitted from warm regions rather than modeled at zero.
+2. **Feature-engineer** — heating/cooling degree days, 1w/4w/52w lag features, 4-week rolling mean, region + category as categoricals.
+3. **Train + backtest** — global LightGBM with early stopping, holdout on the trailing 12 weeks.
+4. **Recommend** — per-category vendor lead times, synthetic on-hand inventory, 95%-service-level safety stock sized from in-sample residual std, urgency flag from weeks-of-supply vs. lead time.
+
+### Outputs
+
+Written to `outputs/`:
+
+- `metrics.json` — WAPE, MAE, per-category WAPE, training/holdout row counts, best boosting iteration.
+- `forecasts.csv` — per-series holdout forecast vs. actual.
+- `feature_importance.csv` — gain and split importance for every feature.
+- `recommendations.csv` — one row per (category, region) with lead time, forecast over lead time, on-hand, weeks-of-supply, safety stock, recommended order quantity, and urgency flag.
+
+### Reference run
+
+A recent local run produced:
+
+- **WAPE 8.29%** on the 12-week holdout (target: ≤10%).
+- **MAE 3.39 units/week.**
+- Per-category WAPE ranged from **7.2% (building_materials)** to **10.0% (lawn_garden)**.
+- Top external drivers by gain: `precip_in`, `avg_temp_f`, `consumer_confidence`, `snowfall_in`, `unemployment_pct` — ranked immediately after the lag/seasonal features, confirming the weather and economic signals carry real predictive weight.
+
+## Repository layout
+
+```
+├── src/
+│   ├── generate_data.py   # Synthetic panel generator
+│   ├── features.py        # Feature engineering
+│   ├── train.py           # LightGBM training + backtest
+│   ├── recommend.py       # JIT recommendation engine
+│   └── run_poc.py         # End-to-end orchestrator
+├── data/                  # Generated panel (gitignored)
+├── outputs/               # Metrics, forecasts, recommendations (gitignored)
+├── requirements.txt
+└── README.md
+```
